@@ -1,4 +1,5 @@
 import threading
+from dataclasses import replace
 from html import escape
 
 from PySide6.QtCore import QUrl, Signal
@@ -12,8 +13,9 @@ from PySide6.QtWidgets import (
     QPushButton, QStackedWidget, QTextBrowser, QVBoxLayout, QWidget,
 )
 
-from edith.config.settings import Settings
+from edith.config.settings import Settings, save_settings
 from edith.core.engine import Engine
+from edith.gui.settings_page import SettingsPage
 
 # Page name -> roadmap phase that fills it (None means it works now).
 PAGES = {"Chat": None, "System": 9, "Apps": 8, "Files": 8,
@@ -43,8 +45,11 @@ class MainWindow(QMainWindow):
 
         self.pages = QStackedWidget()
         self.pages.addWidget(self._chat_page())
-        for name, phase in list(PAGES.items())[1:]:
+        for name, phase in list(PAGES.items())[1:-1]:
             self.pages.addWidget(QLabel(f"  {name} is not built yet. It arrives in phase {phase}."))
+        self.settings_page = SettingsPage(self.settings.microphone)
+        self.settings_page.selected.connect(self.set_microphone)
+        self.pages.addWidget(self.settings_page)
         self.nav.currentRowChanged.connect(self.pages.setCurrentIndex)
         self.nav.setCurrentRow(0)
 
@@ -54,7 +59,18 @@ class MainWindow(QMainWindow):
         layout.addWidget(self.pages, 1)
         self.setCentralWidget(root)
         self.answered.connect(self.show_answer)
-        self.statusBar().showMessage("Mic: not set up   |   Speaker: not set up   |   Model: " + settings.model)
+        self.show_status()
+
+    def show_status(self) -> None:
+        self.statusBar().showMessage(
+            f"Mic: {self.settings.microphone or 'Windows default'}   |   "
+            f"Speaker: not set up   |   Model: {self.settings.model}"
+        )
+
+    def set_microphone(self, name: str) -> None:
+        self.settings = replace(self.settings, microphone=name)
+        save_settings(self.settings)
+        self.show_status()
 
     def _chat_page(self) -> QWidget:
         page = QWidget()
