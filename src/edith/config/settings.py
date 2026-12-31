@@ -19,6 +19,7 @@ class Settings:
     user_name: str = "You"
     model: str = "qwen3.5:9b"
     web_access: str = "on"
+    speak: str = "on"
     microphone: str = ""  # empty means the Windows default
 
 

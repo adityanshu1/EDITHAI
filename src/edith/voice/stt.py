@@ -7,11 +7,33 @@ RATE = 16000  # what Whisper expects
 _model = None
 
 
+class Endpointer:
+    """Decide when the speaker has finished, from the loudness of each block."""
+
+    def __init__(self) -> None:
+        self.floor = 1.0
+        self.total = self.quiet = self.voiced = 0.0
+
+    def feed(self, level: float, seconds: float) -> bool:
+        self.floor = max(min(self.floor, level), 0.001)
+        self.total += seconds
+        if level > min(max(self.floor * 3, 0.01), 0.05):
+            self.voiced += seconds
+            self.quiet = 0.0
+        else:
+            self.quiet += seconds
+        if self.voiced >= 0.3:
+            return self.quiet >= 1.5  # pause after speech
+        return self.total >= 8  # nobody spoke
+
+
 class Recorder:
     def __init__(self) -> None:
         self.stream = None
         self.chunks: list = []
         self.rate = RATE
+        self.done = False
+        self.endpointer = Endpointer()
 
     def start(self, name: str) -> None:
         import sounddevice as sd
@@ -20,10 +42,19 @@ class Recorder:
             raise RuntimeError("The selected microphone is not connected. Check Settings.")
         self.rate = int(sd.query_devices(index, "input")["default_samplerate"])
         self.chunks = []
+        self.done = False
+        self.endpointer = Endpointer()
         self.stream = sd.InputStream(
             samplerate=self.rate, channels=1, dtype="float32", device=index,
-            callback=lambda data, *_: self.chunks.append(data[:, 0].copy()))
+            callback=self._collect)
         self.stream.start()
+
+    def _collect(self, data, *_) -> None:
+        block = data[:, 0].copy()
+        self.chunks.append(block)
+        level = float(np.sqrt(np.mean(block ** 2)))
+        if self.endpointer.feed(level, len(block) / self.rate):
+            self.done = True
 
     def stop(self) -> np.ndarray:
         if self.stream:

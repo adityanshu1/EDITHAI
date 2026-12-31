@@ -14,11 +14,21 @@ def current_datetime() -> dict:
     return {"now": datetime.now().astimezone().strftime("%A %d %B %Y, %H:%M %Z")}
 
 
+def ollama_status() -> str:
+    try:
+        models = _get_json("http://127.0.0.1:11434/api/ps", {}).get("models", [])
+    except OSError:
+        return "not running"
+    loaded = ", ".join(m["name"] for m in models) or "none"
+    return f"running; models loaded: {loaded}"
+
+
 def system_status() -> dict:
     memory = psutil.virtual_memory()
     disk = psutil.disk_usage(Path.home().anchor)
     battery = psutil.sensors_battery()
     data = {
+        "ollama": ollama_status(),
         "cpu_percent": psutil.cpu_percent(interval=0.5),
         "ram_used_gb": round((memory.total - memory.available) / 2**30, 1),
         "ram_total_gb": round(memory.total / 2**30, 1),
@@ -98,7 +108,7 @@ def _spec(name: str, description: str, argument: str | None = None) -> dict:
 
 TOOLS = {
     "current_datetime": (current_datetime, _spec("current_datetime", "Current local date and time.")),
-    "system_status": (system_status, _spec("system_status", "Live CPU, RAM, GPU, disk and battery of this PC.")),
+    "system_status": (system_status, _spec("system_status", "Live CPU, RAM, GPU, disk, battery and whether Ollama (your own model server) is running.")),
     "weather": (weather, _spec("weather", "Current weather and 3-day forecast for a city.", "city")),
     "news": (news, _spec("news", "Recent news headlines with dates. Headlines only: do not add details.", "query")),
     "web_search": (web_search, _spec("web_search", "Search the web for news, prices, scores, people in office and other facts that change.", "query")),

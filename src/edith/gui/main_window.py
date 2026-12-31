@@ -5,18 +5,19 @@ from html import escape
 
 from PySide6.QtCore import QTimer, QUrl, Signal
 from PySide6.QtGui import (
-    QDesktopServices, QTextBlockFormat, QTextCharFormat, QTextCursor,
+    QColor, QDesktopServices, QTextBlockFormat, QTextCharFormat, QTextCursor,
     QTextDocument, QTextDocumentFragment,
 )
 
 from PySide6.QtWidgets import (
-    QHBoxLayout, QLabel, QLineEdit, QListWidget, QMainWindow,
+    QCheckBox, QHBoxLayout, QLabel, QLineEdit, QListWidget, QMainWindow,
     QPushButton, QStackedWidget, QTextBrowser, QVBoxLayout, QWidget,
 )
 
 from edith.config.settings import Settings, save_settings
 from edith.core.engine import Engine
 from edith.gui.settings_page import SettingsPage
+from edith.speech import tts
 from edith.voice import stt
 
 # Page name -> roadmap phase that fills it (None means it works now).
@@ -27,12 +28,18 @@ PAGES = {"Chat": None, "System": 9, "Apps": 8, "Files": 8,
 class MainWindow(QMainWindow):
     answered = Signal(str)
     heard = Signal(str, str)  # text, error
+    spoken = Signal(int, str)  # reply number, error
 
     def __init__(self, engine: Engine, settings: Settings) -> None:
         super().__init__()
         self.engine, self.settings = engine, settings
         self.recorder = stt.Recorder()
         self.recording = False
+        self.speaker = tts.Speaker()
+        self.speaking = False
+        self.voice_id = 0
+        self.poll = QTimer(self)
+        self.poll.timeout.connect(self.check_silence)
         self.limit = QTimer(self)
         self.limit.setSingleShot(True)
         self.limit.timeout.connect(self.toggle_mic)
@@ -57,6 +64,10 @@ class MainWindow(QMainWindow):
             self.pages.addWidget(QLabel(f"  {name} is not built yet. It arrives in phase {phase}."))
         self.settings_page = SettingsPage(self.settings.microphone)
         self.settings_page.selected.connect(self.set_microphone)
+        voice = QCheckBox("Speak replies (af_bella)")
+        voice.setChecked(self.settings.speak == "on")
+        voice.toggled.connect(self.set_speak)
+        self.settings_page.layout().insertWidget(0, voice)
         self.pages.addWidget(self.settings_page)
         self.nav.currentRowChanged.connect(self.pages.setCurrentIndex)
         self.nav.setCurrentRow(0)
@@ -68,12 +79,13 @@ class MainWindow(QMainWindow):
         self.setCentralWidget(root)
         self.answered.connect(self.show_answer)
         self.heard.connect(self.on_heard)
+        self.spoken.connect(self.on_spoken)
         self.show_status()
 
     def show_status(self) -> None:
         self.statusBar().showMessage(
             f"Mic: {self.settings.microphone or 'Windows default'}   |   "
-            f"Speaker: not set up   |   Model: {self.settings.model}"
+            f"Voice: {'af_bella' if self.settings.speak == 'on' else 'off'}   |   Model: {self.settings.model}"
         )
 
     def set_microphone(self, name: str) -> None:
@@ -103,10 +115,36 @@ class MainWindow(QMainWindow):
         layout.addLayout(row)
         return page
 
+    def set_speak(self, on: bool) -> None:
+        self.settings = replace(self.settings, speak="on" if on else "off")
+        save_settings(self.settings)
+        self.show_status()
+        if not on:
+            self.stop_voice()
+
+    def check_silence(self) -> None:
+        if self.recording and self.recorder.done:
+            self.toggle_mic()
+
+    def stop_voice(self) -> None:
+        self.voice_id += 1  # ignore the old reply's "finished" message
+        self.speaker.stop()
+        self.speaking = False
+        self.mic.setText("Mic")
+
+    def on_spoken(self, voice_id: int, error: str) -> None:
+        if voice_id != self.voice_id:
+            return
+        self.speaking = False
+        self.mic.setText("Mic")
+        if error:
+            self.statusBar().showMessage(f"Voice failed: {error}")
+
     def send(self) -> None:
         text = self.input.text().strip()
         if not text or not self.input.isEnabled():
             return
+        self.stop_voice()
         self.input.clear()
         self.input.setEnabled(False)
         self.mic.setEnabled(False)
@@ -126,14 +164,24 @@ class MainWindow(QMainWindow):
             answer.replace("![", "["),  # never load images
             features.MarkdownDialectGitHub | features.MarkdownNoHTML,
         ))
+        self._colour_links()
         bar = self.history.verticalScrollBar()
         bar.setValue(bar.maximum())
         self.input.setEnabled(True)
         self.mic.setEnabled(True)
         self.input.setPlaceholderText("Type a command")
         self.input.setFocus()
+        if self.settings.speak == "on":
+            self.voice_id += 1
+            number = self.voice_id
+            self.speaking = True
+            self.mic.setText("Stop voice")
+            self.speaker.say(answer, lambda error: self.spoken.emit(number, error))
 
     def toggle_mic(self) -> None:
+        if self.speaking:  # never listen while EDITH is talking
+            self.stop_voice()
+            return
         if not self.recording:
             try:
                 self.recorder.start(self.settings.microphone)
@@ -144,11 +192,13 @@ class MainWindow(QMainWindow):
             self.recording = True
             self.mic.setText("Stop")
             self.input.setEnabled(False)
-            self.input.setPlaceholderText("Listening... click Stop when you finish")
+            self.input.setPlaceholderText("Listening... pause when you finish")
             self.limit.start(30_000)
+            self.poll.start(200)
             return
         self.recording = False
         self.limit.stop()
+        self.poll.stop()
         self.mic.setText("Mic")
         self.mic.setEnabled(False)
         self.input.setPlaceholderText("Transcribing...")
@@ -170,6 +220,26 @@ class MainWindow(QMainWindow):
             self.send()
         else:
             self.show_answer(error or "I did not hear any speech. Try again.")
+
+    def _colour_links(self) -> None:
+        """Make links amber so they stand out on the dark background."""
+        spans = []
+        block = self.history.document().begin()
+        while block.isValid():
+            parts = block.begin()
+            while not parts.atEnd():
+                part = parts.fragment()
+                if part.charFormat().isAnchor():
+                    spans.append((part.position(), part.length()))
+                parts += 1
+            block = block.next()
+        amber = QTextCharFormat()
+        amber.setForeground(QColor("#FFC66D"))
+        for start, length in spans:
+            cursor = QTextCursor(self.history.document())
+            cursor.setPosition(start)
+            cursor.setPosition(start + length, QTextCursor.MoveMode.KeepAnchor)
+            cursor.mergeCharFormat(amber)
 
     def open_link(self, url: QUrl) -> None:
         if url.scheme() in ("http", "https"):
