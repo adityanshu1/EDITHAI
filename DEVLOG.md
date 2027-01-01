@@ -6,3 +6,13 @@ Done:
 
 Next:
 - Speech recognition with push-to-talk
+
+## 2027-01-01
+Done:
+- Desktop shortcut to start EDITH without VS Code
+
+Parked:
+- "Hey EDITH" wake word (not reliable enough, turned off)
+
+Next:
+- App and window control
