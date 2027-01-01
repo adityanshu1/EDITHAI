@@ -20,6 +20,7 @@ class Settings:
     model: str = "qwen3.5:9b"
     web_access: str = "on"
     speak: str = "on"
+    wake: str = "off"
     microphone: str = ""  # empty means the Windows default
 
 

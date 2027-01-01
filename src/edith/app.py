@@ -1,4 +1,5 @@
 import logging
+import os
 import sys
 
 from PySide6.QtWidgets import QApplication
@@ -11,6 +12,9 @@ from edith.logs.setup import setup_logging
 
 
 def main() -> int:
+    # A desktop shortcut uses pythonw, which has no console to write to.
+    sys.stdout = sys.stdout or open(os.devnull, "w")
+    sys.stderr = sys.stderr or open(os.devnull, "w")
     setup_logging()
     app = QApplication(sys.argv)
     app.setStyleSheet(STYLE)

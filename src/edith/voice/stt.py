@@ -23,8 +23,12 @@ class Endpointer:
         else:
             self.quiet += seconds
         if self.voiced >= 0.3:
-            return self.quiet >= 1.5  # pause after speech
+            return self.quiet >= 1.5 or self.total >= 25  # pause, or too long
         return self.total >= 8  # nobody spoke
+
+    @property
+    def spoke(self) -> bool:
+        return self.voiced >= 0.3
 
 
 class Recorder:
