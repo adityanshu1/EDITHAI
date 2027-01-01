@@ -16,3 +16,10 @@ Parked:
 
 Next:
 - App and window control
+
+## 2027-01-01 (later)
+Done:
+- Open and close apps by voice or text (tested on Windows)
+
+Next:
+- File management
