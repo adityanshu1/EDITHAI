@@ -4,14 +4,14 @@ import time
 from dataclasses import replace
 from html import escape
 
-from PySide6.QtCore import QTimer, QUrl, Signal
+from PySide6.QtCore import Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import (
     QColor, QDesktopServices, QTextBlockFormat, QTextCharFormat, QTextCursor,
     QTextDocument, QTextDocumentFragment,
 )
 
 from PySide6.QtWidgets import (
-    QCheckBox, QHBoxLayout, QLabel, QLineEdit, QListWidget, QMainWindow,
+    QCheckBox, QMessageBox, QHBoxLayout, QLabel, QLineEdit, QListWidget, QMainWindow,
     QPushButton, QStackedWidget, QTextBrowser, QVBoxLayout, QWidget,
 )
 
@@ -19,6 +19,7 @@ from edith.config.settings import Settings, save_settings
 from edith.core.engine import Engine
 from edith.gui.settings_page import SettingsPage
 from edith.speech import tts
+from edith.tools import files
 from edith.voice import stt, wake
 
 # Page name -> roadmap phase that fills it (None means it works now).
@@ -79,6 +80,11 @@ class MainWindow(QMainWindow):
         self.wake_box.setChecked(self.settings.wake == "on")
         self.wake_box.toggled.connect(self.set_wake)
         self.settings_page.layout().insertWidget(1, self.wake_box)
+        self.folders = QLineEdit(self.settings.folders)
+        self.folders.setPlaceholderText(r"Extra folders EDITH may use, e.g. D:\College; D:\Projects")
+        self.folders.editingFinished.connect(self.set_folders)
+        self.settings_page.layout().insertWidget(2, self.folders)
+        files.configure(self.settings.folders)
         self.pages.addWidget(self.settings_page)
         self.nav.currentRowChanged.connect(self.pages.setCurrentIndex)
         self.nav.setCurrentRow(0)
@@ -134,6 +140,32 @@ class MainWindow(QMainWindow):
         self.show_status()
         if not on:
             self.stop_voice()
+
+    def set_folders(self) -> None:
+        self.settings = replace(self.settings, folders=self.folders.text().strip())
+        files.configure(self.settings.folders)
+        save_settings(self.settings)
+
+    def ask_delete(self, path: str) -> bool:
+        box = QMessageBox(QMessageBox.Icon.Warning, "Confirm delete",
+                          f"Move this to the Recycle Bin?\n\n{path}", parent=self)
+        box.setTextFormat(Qt.TextFormat.PlainText)
+        box.setStandardButtons(QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
+        box.setDefaultButton(QMessageBox.StandardButton.No)
+        return box.exec() == QMessageBox.StandardButton.Yes
+
+    def confirm_pending(self) -> None:
+        while self.engine.pending:
+            path = self.engine.pending.pop(0)
+            if not self.ask_delete(path):
+                self._say(f"Kept: {escape(path)}")
+                continue
+            try:
+                files.trash(path)
+                self._say(f"Moved to the Recycle Bin: {escape(path)}")
+            except Exception as error:
+                logging.getLogger(__name__).exception("Delete failed")
+                self._say(f"Could not delete: {escape(str(error))}")
 
     def set_wake(self, on: bool) -> None:
         self.settings = replace(self.settings, wake="on" if on else "off")
@@ -234,6 +266,8 @@ class MainWindow(QMainWindow):
         self.mic.setEnabled(True)
         self.input.setPlaceholderText("Type a command")
         self.input.setFocus()
+        if self.engine.pending:
+            QTimer.singleShot(0, self.confirm_pending)
         if self.settings.speak == "on":
             self.voice_id += 1
             number = self.voice_id

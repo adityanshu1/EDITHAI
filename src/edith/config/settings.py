@@ -21,6 +21,7 @@ class Settings:
     web_access: str = "on"
     speak: str = "on"
     wake: str = "off"
+    folders: str = ""  # extra allowed folders, separated by ;
     microphone: str = ""  # empty means the Windows default
 
 
